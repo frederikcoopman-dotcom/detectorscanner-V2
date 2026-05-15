@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detector Scanner v3</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f4f9;
+        }
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1, h2 { color: #005A9C; text-align: center; }
+        input[type="text"], textarea {
+            width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box;
+            border: 1px solid #ccc; border-radius: 4px;
+        }
+        button {
+            background-color: #007BFF; color: white; padding: 14px 20px;
+            margin: 8px 0; border: none; border-radius: 4px; cursor: pointer;
+            width: 100%; font-size: 16px;
+        }
+        button:hover { opacity: 0.9; }
+        button.secondary { background-color: #28a745; }
+        button.danger { background-color: #dc3545; }
+        #qr-reader {
+            border: 2px solid #ddd; border-radius: 8px; overflow: hidden;
+            margin-bottom: 10px; position: relative;
+        }
+        #qr-reader-results {
+            display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.8); color: white;
+            text-align: center; padding: 20px;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+        }
+        #qr-reader-results p { font-size: 1.2em; word-break: break-all; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; word-break: break-word; }
+        th { background-color: #f2f2f2; }
+    </style>
+    <script src="https://unpkg.com/html5-qrcode/html5-qrcode.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>Detector Scanner v3</h1>
+        
+        <div id="setupSection">
+            <label for="projectName">Projectnaam:</label>
+            <input type="text" id="projectName" placeholder="bv. Kantoorgebouw De Toren">
+            <button id="startScanButton">1. Start Camera</button>
+        </div>
+        
+        <div id="qrScannerContainer" style="display: none;">
+            <div id="qr-reader">
+                <div id="qr-reader-results">
+                    <p>Gevonden code:<br><strong id="foundCode"></strong></p>
+                    <button id="confirmCodeButton" class="secondary">Gebruik deze code</button>
+                    <button id="rescanButton" class="danger">Scan opnieuw</button>
+                </div>
+            </div>
+            <button id="cancelScanButton" class="danger">Annuleer</button>
+        </div>
+
+        <div id="formSection" style="display: none;">
+            <h2>2. Voeg Details Toe</h2>
+            <p><strong>Gescand nummer:</strong> <span id="scannedCode"></span></p>
+            <input type="text" id="locatie" placeholder="Locatie (bv. Vergaderzaal 2.04)">
+            <textarea id="opmerkingen" rows="3" placeholder="Opmerkingen (bv. Plafond 4m hoog)"></textarea>
+            <button id="saveButton">Voeg toe aan lijst</button>
+        </div>
+
+        <hr style="margin: 30px 0;">
+        <h2>Gescande Componenten</h2>
+        <div style="overflow-x:auto;"><table id="componentTable"><thead><tr><th>Uniek Nr</th><th>Locatie</th><th>Opmerkingen</th><th>Project</th></tr></thead><tbody></tbody></table></div>
+        <button id="exportButton">Exporteer naar CSV</button>
+    </div>
+
+    <script>
+        // Elementen ophalen
+        const setupSection = document.getElementById('setupSection');
+        const startScanButton = document.getElementById('startScanButton');
+        const qrScannerContainer = document.getElementById('qrScannerContainer');
+        const formSection = document.getElementById('formSection');
+        const scannedCodeSpan = document.getElementById('scannedCode');
+        const saveButton = document.getElementById('saveButton');
+        const componentTableBody = document.querySelector('#componentTable tbody');
+        const exportButton = document.getElementById('exportButton');
+        const cancelScanButton = document.getElementById('cancelScanButton');
+        const confirmCodeButton = document.getElementById('confirmCodeButton');
+        const rescanButton = document.getElementById('rescanButton');
+        const foundCode = document.getElementById('foundCode');
+        const resultsOverlay = document.getElementById('qr-reader-results');
+
+        let gescandeItems = [];
+        let html5QrCode = null;
+
+        // Functie om de scanner UI te resetten
+        function resetScannerUI() {
+            qrScannerContainer.style.display = 'none';
+            setupSection.style.display = 'block';
+            formSection.style.display = 'none';
+            resultsOverlay.style.display = 'none';
+        }
+
+        // Functie om de scanner te stoppen
+        function stopScanner() {
+            if (html5QrCode && html5QrCode.isScanning) {
+                html5QrCode.stop().catch(err => console.log("Fout bij stoppen scanner.", err));
+            }
+            resetScannerUI();
+        }
+
+        // --- Event Listeners ---
+
+        startScanButton.addEventListener('click', () => {
+            setupSection.style.display = 'none';
+            qrScannerContainer.style.display = 'block';
+
+            html5QrCode = new Html5Qrcode("qr-reader");
+
+            const qrCodeSuccessCallback = (decodedText, decodedResult) => {
+                // Belangrijk: PAUZEER de scanner, stop hem niet volledig
+                html5QrCode.pause();
+                
+                // Toon de gevonden code en de bevestigingsknoppen
+                foundCode.innerText = decodedText;
+                resultsOverlay.style.display = 'flex';
+            };
+
+            // Deze config scant continu en werkt het best op de meeste toestellen
+            const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+            
+            html5QrCode.start({ facingMode: "environment" }, config, qrCodeSuccessCallback)
+                .catch(err => {
+                    alert(`Fout bij starten camera: ${err}. Zorg dat je de pagina via HTTPS opent en cameratoestemming geeft.`);
+                    resetScannerUI();
+                });
+        });
+
+        rescanButton.addEventListener('click', () => {
+            resultsOverlay.style.display = 'none';
+            // HERVAT de scanner
+            html5QrCode.resume();
+        });
+
+        confirmCodeButton.addEventListener('click', () => {
+            const code = foundCode.innerText;
+            stopScanner();
+            scannedCodeSpan.innerText = code;
+            formSection.style.display = 'block';
+            document.getElementById('locatie').focus(); // Plaats cursor in het locatie veld
+        });
+
+        cancelScanButton.addEventListener('click', stopScanner);
+
+        saveButton.addEventListener('click', () => {
+            const item = {
+                id: scannedCodeSpan.innerText,
+                locatie: document.getElementById('locatie').value,
+                opmerkingen: document.getElementById('opmerkingen').value,
+                project: document.getElementById('projectName').value || 'Geen project'
+            };
+
+            if (!item.locatie) { alert("Vul een locatie in."); return; }
+            gescandeItems.push(item);
+            updateTable();
+            
+            resetScannerUI();
+            document.getElementById('locatie').value = '';
+            document.getElementById('opmerkingen').value = '';
+        });
+
+        function updateTable() {
+            componentTableBody.innerHTML = '';
+            gescandeItems.forEach(item => {
+                const row = document.createElement('tr');
+                row.innerHTML = `<td>${item.id}</td><td>${item.locatie}</td><td>${item.opmerkingen}</td><td>${item.project}</td>`;
+                componentTableBody.appendChild(row);
+            });
+        }
+        
+        exportButton.addEventListener('click', () => {
+            if (gescandeItems.length === 0) { alert("Geen items om te exporteren."); return; }
+            const headers = ['Uniek Nummer', 'Locatie', 'Opmerkingen', 'Projectnaam'];
+            const csvRows = [headers.join(',')];
+            gescandeItems.forEach(item => {
+                const values = [item.id, item.locatie, item.opmerkingen, item.project].map(v => `"${(v || '').replace(/"/g, '""')}"`);
+                csvRows.push(values.join(','));
+            });
+            const csvString = csvRows.join('\n');
+            const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            const projectName = document.getElementById('projectName').value.trim() || 'export';
+            const date = new Date().toISOString().slice(0, 10);
+            a.download = `${projectName.replace(/\s+/g, '_')}_${date}.csv`;
+            a.click();
+        });
+    </script>
+</body>
+</html>
